@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#090d16" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Chop Counter" />
+  <title>Chop Counter — Real-Time Stamp Counter</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="apple-touch-icon" href="./assets/icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Major Full-Bleed Real-Time Viewport -->
+    <main id="viewport" class="viewport mode-contain">
+      <video id="cameraVideo" class="media-layer" playsinline muted autoplay></video>
+      <img id="photoPreview" class="media-layer hidden" alt="Stamp card preview" />
+      <canvas id="frozenCanvas" class="media-layer hidden"></canvas>
+      <canvas id="overlayCanvas" class="overlay-layer"></canvas>
+
+      <!-- Camera Empty / Permission / Fallback Prompt -->
+      <div id="cameraPrompt" class="camera-prompt hidden">
+        <div class="prompt-card">
+          <div class="prompt-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+          </div>
+          <h2 id="promptTitle">Live Stamp Scanner</h2>
+          <p id="promptMessage">Point your rear camera at a stamp card to count and highlight chopped blocks in real time.</p>
+          <div class="prompt-actions">
+            <button id="btnStartCamera" class="btn btn-primary" type="button">Start Live Camera</button>
+            <button id="btnPromptSample" class="btn btn-secondary" type="button">Try Sample Card (15)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Top Floating HUD -->
+      <header class="top-hud">
+        <div class="counter-pill" aria-live="polite">
+          <div class="counter-main">
+            <span id="countValue" class="count-number">0</span>
+            <span class="count-divider">/</span>
+            <span id="totalCellsValue" class="count-total">23</span>
+          </div>
+          <div class="counter-meta">
+            <div class="status-row">
+              <span id="statusDot" class="status-dot searching"></span>
+              <span id="statusText" class="status-text">SEARCHING</span>
+              <span id="fpsBadge" class="fps-badge hidden">-- ms</span>
+            </div>
+            <div id="milestoneBadge" class="milestone-badge">No milestone yet</div>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="btnTorch" class="icon-btn hidden" type="button" title="Toggle flashlight" aria-label="Toggle flashlight">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+            </svg>
+          </button>
+          <button id="btnFreeze" class="icon-btn hidden" type="button" title="Freeze / Resume frame" aria-label="Freeze or resume live frame">
+            <svg id="iconPause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="6" y="4" width="4" height="16" rx="1" />
+              <rect x="14" y="4" width="4" height="16" rx="1" />
+            </svg>
+            <svg id="iconPlay" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="6 4 20 12 6 20 6 4" />
+            </svg>
+          </button>
+          <button id="btnSettings" class="icon-btn" type="button" title="Scanner settings" aria-label="Scanner settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="4" y1="6" x2="20" y2="6" />
+              <circle cx="9" cy="6" r="2.2" fill="#090d16" />
+              <line x1="4" y1="12" x2="20" y2="12" />
+              <circle cx="15" cy="12" r="2.2" fill="#090d16" />
+              <line x1="4" y1="18" x2="20" y2="18" />
+              <circle cx="10" cy="18" r="2.2" fill="#090d16" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Override Banner (appears only when user taps blocks manually) -->
+      <div id="overrideBanner" class="override-banner hidden">
+        <span id="overrideText">Manual override active</span>
+        <button id="btnResetOverrides" class="chip-btn" type="button">Reset</button>
+      </div>
+
+      <!-- Bottom Floating Dock -->
+      <footer class="bottom-dock">
+        <!-- Thumb-level Rear Lens & Zoom Controls -->
+        <div id="cameraControlsRow" class="camera-controls-row hidden">
+          <div id="lensControls" class="zoom-pill hidden" aria-label="Rear camera lenses"></div>
+          <div id="zoomControls" class="zoom-pill hidden" aria-label="Camera zoom"></div>
+        </div>
+
+        <!-- Milestone Strip -->
+        <div id="milestoneStrip" class="milestone-strip">
+          <span class="ms-chip" data-ms="5">5 關</span>
+          <span class="ms-chip" data-ms="10">10 關</span>
+          <span class="ms-chip" data-ms="15">15 關</span>
+          <span class="ms-chip" data-ms="20">20 關</span>
+        </div>
+
+        <!-- Source Mode Tabs -->
+        <nav class="mode-bar" aria-label="Input source">
+          <button id="tabCamera" class="mode-btn active" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+            <span>Live Lens</span>
+          </button>
+          <button id="tabSample" class="mode-btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <circle cx="8.5" cy="8.5" r="1.5" />
+              <path d="M21 15l-5-5L5 21" />
+            </svg>
+            <span>Sample Card</span>
+          </button>
+          <button id="tabUpload" class="mode-btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            <span>Photo</span>
+          </button>
+          <button id="btnRemark" class="mode-btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="16" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12.01" y2="8" />
+            </svg>
+            <span>Remark</span>
+          </button>
+          <input id="fileInput" type="file" accept="image/*" class="hidden" />
+        </nav>
+      </footer>
+    </main>
+
+    <!-- Slide-up Settings Sheet -->
+    <div id="settingsBackdrop" class="sheet-backdrop hidden"></div>
+    <aside id="settingsSheet" class="settings-sheet hidden" aria-label="Scanner Settings">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <div>
+          <h3>Scanner Settings</h3>
+          <p id="templateSubtitle" class="sheet-sub">布袋音樂節 (23格集章卡)</p>
+        </div>
+        <button id="btnCloseSettings" class="icon-btn small" type="button" aria-label="Close settings">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <div class="setting-group">
+          <label class="setting-label">Card Alignment Mode</label>
+          <div class="segmented" role="radiogroup">
+            <button id="alignAuto" class="seg-btn active" type="button">Auto-Lock (Recommended)</button>
+            <button id="alignGuide" class="seg-btn" type="button">Fixed Guide Frame</button>
+          </div>
+          <p class="setting-hint">Auto-Lock tracks card tilt &amp; perspective automatically. Use Fixed Guide if lighting is extreme.</p>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-row">
+            <label for="sensitivitySlider" class="setting-label">Ink Sensitivity</label>
+            <span id="sensitivityValue" class="setting-val">Balanced</span>
+          </div>
+          <input id="sensitivitySlider" type="range" min="-1" max="1" step="0.1" value="0" />
+          <div class="range-labels">
+            <span>Strict</span>
+            <span>Balanced</span>
+            <span>Faint Ink</span>
+          </div>
+        </div>
+
+        <div class="setting-toggles">
+          <label class="toggle-row">
+            <span>Show empty block outlines</span>
+            <input id="chkShowEmpty" type="checkbox" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Show stamp count badges (1..N)</span>
+            <input id="chkShowNumbers" type="checkbox" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Show ink % debug overlay</span>
+            <input id="chkShowDebug" type="checkbox" />
+          </label>
+          <label class="toggle-row">
+            <span>Haptic feedback on count change</span>
+            <input id="chkHaptics" type="checkbox" checked />
+          </label>
+        </div>
+
+        <p id="cameraInfoBox" class="tip-box hidden"></p>
+        <p class="tip-box">
+          <strong>Tip:</strong> Tap any block directly on the live display to manually toggle its counted status if a stamp is severely faded.
+        </p>
+      </div>
+    </aside>
+
+    <!-- Slide-up Remark / Host & Repo Sheet -->
+    <div id="remarkBackdrop" class="sheet-backdrop hidden"></div>
+    <aside id="remarkSheet" class="settings-sheet hidden" aria-label="Hosting and Repository Remarks">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <div>
+          <h3>Remark · Host &amp; Repo</h3>
+          <p class="sheet-sub">Deployment &amp; source details</p>
+        </div>
+        <button id="btnCloseRemark" class="icon-btn small" type="button" aria-label="Close remark">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <dl class="remark-list">
+          <div class="remark-item">
+            <dt class="remark-key">Live URL</dt>
+            <dd class="remark-val">
+              <a class="remark-link" href="https://chop.usdollar.win" target="_blank" rel="noopener noreferrer">https://chop.usdollar.win</a>
+            </dd>
+          </div>
+          <div class="remark-item">
+            <dt class="remark-key">Host Platform</dt>
+            <dd class="remark-val">Cloudflare Workers (Static Assets · TLS + Global CDN)</dd>
+          </div>
+          <div class="remark-item">
+            <dt class="remark-key">Worker Name</dt>
+            <dd class="remark-val"><code>chop-counter</code></dd>
+          </div>
+          <div class="remark-item">
+            <dt class="remark-key">Cloudflare Path</dt>
+            <dd class="remark-val">Compute (Workers) → Workers &amp; Pages → <code>chop-counter</code></dd>
+          </div>
+          <div class="remark-item">
+            <dt class="remark-key">Repository</dt>
+            <dd class="remark-val">
+              <a class="remark-link" href="https://github.com/rolandtalk/chop-counter" target="_blank" rel="noopener noreferrer">github.com/rolandtalk/chop-counter ↗</a>
+            </dd>
+          </div>
+          <div class="remark-item">
+            <dt class="remark-key">Deploy Command</dt>
+            <dd class="remark-val"><code>npm run deploy</code> (<code>cf deploy ./public</code>)</dd>
+          </div>
+        </dl>
+
+        <p class="tip-box">
+          <strong>Privacy:</strong> Stamp detection runs 100% locally in your browser — camera frames never leave your device.
+        </p>
+      </div>
+    </aside>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
